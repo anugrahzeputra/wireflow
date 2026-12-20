@@ -1,0 +1,46 @@
+{
+  "name": "wireflow",
+  "version": "0.1.0",
+  "description": "Local-first AI wireframing & brand-guideline preface tool with a portable wf/ brain",
+  "type": "module",
+  "bin": {
+    "wf": "./dist/cli/index.js",
+    "wflow": "./dist/cli/index.js",
+    "wireflow": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev:ui": "vite",
+    "build:ui": "vite build",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "build:binary": "bun build --compile dist/cli/index.js --outfile dist/wf",
+    "build": "npm run build:ui && npm run build:cli",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "wireframe",
+    "ai",
+    "cli",
+    "design-tokens",
+    "local-first"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.0.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vite-plugin-singlefile": "^2.0.3",
+    "vitest": "^2.1.8"
+  }
+}
