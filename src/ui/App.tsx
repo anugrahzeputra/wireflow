@@ -8,6 +8,7 @@ import {
   patchComment,
   saveFlows,
 } from './api.js';
+import { ContextMenu, ContextMenuState } from './ContextMenu.js';
 
 type Mode = 'browse' | 'pan' | 'comment';
 type SidebarTab = 'comments' | 'brand' | 'changelog';
@@ -26,6 +27,7 @@ interface DragState {
   originY: number;
   moved: boolean;
   isRightDrag?: boolean;
+  rightTargetScreen?: { screen: string; x: number; y: number };
   screenOrigins?: Record<string, { x: number; y: number }>;
 }
 
@@ -79,11 +81,14 @@ export function App() {
   const panRef = useRef(pan);
   panRef.current = pan;
   const [zoom, setZoom] = useState(0.85);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const screensRef = useRef<FlowScreen[]>([]);
   const [selectedScreens, setSelectedScreens] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const suppressContextMenuUntilRef = useRef(0);
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingFrame, setIsDraggingFrame] = useState(false);
 
@@ -183,6 +188,7 @@ export function App() {
   const effectiveMode: Mode = spaceHeld ? 'pan' : mode;
 
   const screens = useMemo(() => (state ? mergeScreens(state) : []), [state]);
+  screensRef.current = screens;
 
   const openCount = useMemo(
     () => state?.comments.comments.filter((c) => c.status === 'open').length ?? 0,
@@ -286,8 +292,12 @@ export function App() {
     setIsDraggingFrame(false);
     setMarquee(null);
 
-    if (drag.isRightDrag && drag.moved) {
-      suppressContextMenuUntilRef.current = Date.now() + 300;
+    if (drag.isRightDrag && !drag.moved) {
+      setContextMenu({
+        clientX: drag.startX,
+        clientY: drag.startY,
+        screenHit: drag.rightTargetScreen,
+      });
     }
 
     if (drag.type === 'frame' && drag.moved) {
@@ -306,32 +316,25 @@ export function App() {
     }
   }, []);
 
-  const handleContextMenu = useCallback(
-    (e: { preventDefault: () => void; stopPropagation?: () => void }) => {
-      const activeRightDragMoved = Boolean(
-        dragRef.current?.isRightDrag && dragRef.current.moved,
-      );
-      if (activeRightDragMoved || Date.now() < suppressContextMenuUntilRef.current) {
-        e.preventDefault();
-        e.stopPropagation?.();
-        suppressContextMenuUntilRef.current = 0;
-      }
+  const handleCanvasContextMenu = useCallback(
+    (e: { target: EventTarget | null; preventDefault: () => void; stopPropagation?: () => void }) => {
+      if (isTypingTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation?.();
     },
-    [],
+    [isTypingTarget],
   );
 
   useEffect(() => {
     window.addEventListener('pointermove', handlePointerMoveGlobal);
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
-    window.addEventListener('contextmenu', handleContextMenu, true);
     return () => {
       window.removeEventListener('pointermove', handlePointerMoveGlobal);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
-      window.removeEventListener('contextmenu', handleContextMenu, true);
     };
-  }, [handlePointerMoveGlobal, finishDrag, handleContextMenu]);
+  }, [handlePointerMoveGlobal, finishDrag]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -364,20 +367,54 @@ export function App() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [Boolean(state)]);
 
-  const startRightDragPan = useCallback((clientX: number, clientY: number) => {
-    dragRef.current = {
-      type: 'pan',
-      startX: clientX,
-      startY: clientY,
-      originX: panRef.current.x,
-      originY: panRef.current.y,
-      moved: false,
-      isRightDrag: true,
-    };
+  const hitTestScreen = useCallback((clientX: number, clientY: number) => {
+    const el = canvasRef.current;
+    if (!el) return undefined;
+    const rect = el.getBoundingClientRect();
+    const stageX = (clientX - rect.left - panRef.current.x) / zoomRef.current;
+    const stageY = (clientY - rect.top - panRef.current.y) / zoomRef.current;
+
+    for (let i = screensRef.current.length - 1; i >= 0; i--) {
+      const s = screensRef.current[i];
+      if (!s) continue;
+      const bodyTop = s.y + 32;
+      if (
+        stageX >= s.x &&
+        stageX <= s.x + s.width &&
+        stageY >= bodyTop &&
+        stageY <= bodyTop + s.height
+      ) {
+        return {
+          screen: s.id,
+          x: Number((((stageX - s.x) / s.width) * 100).toFixed(1)),
+          y: Number((((stageY - bodyTop) / s.height) * 100).toFixed(1)),
+        };
+      }
+    }
+    return undefined;
   }, []);
 
+  const startRightDragPan = useCallback(
+    (clientX: number, clientY: number) => {
+      setContextMenu(null);
+      dragRef.current = {
+        type: 'pan',
+        startX: clientX,
+        startY: clientY,
+        originX: panRef.current.x,
+        originY: panRef.current.y,
+        moved: false,
+        isRightDrag: true,
+        rightTargetScreen: hitTestScreen(clientX, clientY),
+      };
+    },
+    [hitTestScreen],
+  );
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setContextMenu(null);
     if (e.button === 2) {
+      if (isTypingTarget(e.target)) return;
       startRightDragPan(e.clientX, e.clientY);
       return;
     }
@@ -421,6 +458,9 @@ export function App() {
     e: React.PointerEvent<HTMLDivElement>,
     screen: FlowScreen,
   ) => {
+    if (e.button === 2) {
+      return;
+    }
     e.stopPropagation();
     if (effectiveMode === 'pan') {
       dragRef.current = {
@@ -581,6 +621,7 @@ export function App() {
               : ''
         }`}
         onPointerDown={handleCanvasPointerDown}
+        onContextMenu={handleCanvasContextMenu}
       >
         <div
           className="wf-stage"
@@ -663,6 +704,7 @@ export function App() {
                         doc.addEventListener('keyup', handleShortcutKeyUp);
                         doc.addEventListener('pointerdown', (ev) => {
                           if (ev.button === 2) {
+                            if (isTypingTarget(ev.target)) return;
                             const rect = iframe.getBoundingClientRect();
                             startRightDragPan(rect.left + ev.clientX, rect.top + ev.clientY);
                           }
@@ -676,7 +718,7 @@ export function App() {
                           });
                         });
                         doc.addEventListener('pointerup', finishDrag);
-                        doc.addEventListener('contextmenu', handleContextMenu, true);
+                        doc.addEventListener('contextmenu', handleCanvasContextMenu, true);
                       } catch {
                         // Ignore cross-origin access errors if any.
                       }
@@ -773,6 +815,33 @@ export function App() {
               top: marquee.top,
               width: marquee.width,
               height: marquee.height,
+            }}
+          />
+        )}
+
+        {contextMenu && (
+          <ContextMenu
+            menu={contextMenu}
+            mode={effectiveMode}
+            onClose={() => setContextMenu(null)}
+            onDropComment={(hit) => {
+              setMode('comment');
+              setDraftPin(hit);
+              setDraftBody('');
+            }}
+            onSelectMode={(next) => {
+              setMode(next);
+              if (next !== 'comment') {
+                setDraftPin(null);
+              }
+            }}
+            onResetView={() => {
+              setPan({ x: 24, y: 24 });
+              setZoom(0.85);
+            }}
+            onReloadScreens={() => {
+              setReloadNonce((n) => n + 1);
+              void loadState();
             }}
           />
         )}
