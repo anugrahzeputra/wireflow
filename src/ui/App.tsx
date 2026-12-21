@@ -25,6 +25,7 @@ interface DragState {
   originX: number;
   originY: number;
   moved: boolean;
+  isRightDrag?: boolean;
   screenOrigins?: Record<string, { x: number; y: number }>;
 }
 
@@ -74,11 +75,14 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
 
   const [pan, setPan] = useState({ x: 24, y: 24 });
+  const panRef = useRef(pan);
+  panRef.current = pan;
   const [zoom, setZoom] = useState(0.85);
   const [selectedScreens, setSelectedScreens] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const suppressContextMenuRef = useRef(false);
   const [isPanning, setIsPanning] = useState(false);
 
   const loadState = useCallback(async () => {
@@ -168,18 +172,24 @@ export function App() {
     return state.comments.comments.filter((c) => showResolved || c.status === 'open');
   }, [state, showResolved]);
 
-  useEffect(() => {
-    const onPointerMove = (e: PointerEvent) => {
+  const handlePointerMoveGlobal = useCallback(
+    (e: { clientX: number; clientY: number }) => {
       const drag = dragRef.current;
       if (!drag) return;
 
       const dx = e.clientX - drag.startX;
       const dy = e.clientY - drag.startY;
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      if (Math.hypot(dx, dy) > 3) {
         drag.moved = true;
       }
 
       if (drag.type === 'pan') {
+        if (drag.isRightDrag && !drag.moved) {
+          return;
+        }
+        if (drag.isRightDrag) {
+          setIsPanning((prev) => (prev ? prev : true));
+        }
         setPan({ x: drag.originX + dx, y: drag.originY + dy });
         return;
       }
@@ -242,40 +252,50 @@ export function App() {
           };
         });
       }
-    };
+    },
+    [zoom, pan.x, pan.y],
+  );
 
-    const finishDrag = () => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      dragRef.current = null;
-      setIsPanning(false);
-      setMarquee(null);
+  const finishDrag = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    setIsPanning(false);
+    setMarquee(null);
 
-      if (drag.type === 'frame' && drag.moved) {
-        setState((current) => {
-          if (current) {
-            void saveFlows({
-              version: 1,
-              screens: mergeScreens(current),
-              edges: current.flows.edges,
-            }).catch((err) => {
-              setError(err instanceof Error ? err.message : String(err));
-            });
-          }
-          return current;
-        });
-      }
-    };
+    if (drag.isRightDrag && drag.moved) {
+      suppressContextMenuRef.current = true;
+      setTimeout(() => {
+        suppressContextMenuRef.current = false;
+      }, 120);
+    }
 
-    window.addEventListener('pointermove', onPointerMove);
+    if (drag.type === 'frame' && drag.moved) {
+      setState((current) => {
+        if (current) {
+          void saveFlows({
+            version: 1,
+            screens: mergeScreens(current),
+            edges: current.flows.edges,
+          }).catch((err) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
+        }
+        return current;
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pointermove', handlePointerMoveGlobal);
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
     return () => {
-      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointermove', handlePointerMoveGlobal);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
     };
-  }, [zoom, pan.x, pan.y]);
+  }, [handlePointerMoveGlobal, finishDrag]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -308,7 +328,30 @@ export function App() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [Boolean(state)]);
 
+  const startRightDragPan = useCallback((clientX: number, clientY: number) => {
+    dragRef.current = {
+      type: 'pan',
+      startX: clientX,
+      startY: clientY,
+      originX: panRef.current.x,
+      originY: panRef.current.y,
+      moved: false,
+      isRightDrag: true,
+    };
+  }, []);
+
+  const handleContextMenu = useCallback((e: { preventDefault: () => void }) => {
+    if (suppressContextMenuRef.current) {
+      e.preventDefault();
+      suppressContextMenuRef.current = false;
+    }
+  }, []);
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      startRightDragPan(e.clientX, e.clientY);
+      return;
+    }
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     const isBackground =
@@ -501,6 +544,7 @@ export function App() {
               : ''
         }`}
         onPointerDown={handleCanvasPointerDown}
+        onContextMenu={handleContextMenu}
       >
         <div
           className="wf-stage"
@@ -576,10 +620,27 @@ export function App() {
                     sandbox="allow-same-origin"
                     onLoad={(e) => {
                       try {
-                        const doc = e.currentTarget.contentDocument;
+                        const iframe = e.currentTarget;
+                        const doc = iframe.contentDocument;
                         if (!doc) return;
                         doc.addEventListener('keydown', handleShortcutKeyDown);
                         doc.addEventListener('keyup', handleShortcutKeyUp);
+                        doc.addEventListener('pointerdown', (ev) => {
+                          if (ev.button === 2) {
+                            const rect = iframe.getBoundingClientRect();
+                            startRightDragPan(rect.left + ev.clientX, rect.top + ev.clientY);
+                          }
+                        });
+                        doc.addEventListener('pointermove', (ev) => {
+                          if (!dragRef.current?.isRightDrag) return;
+                          const rect = iframe.getBoundingClientRect();
+                          handlePointerMoveGlobal({
+                            clientX: rect.left + ev.clientX,
+                            clientY: rect.top + ev.clientY,
+                          });
+                        });
+                        doc.addEventListener('pointerup', finishDrag);
+                        doc.addEventListener('contextmenu', handleContextMenu);
                       } catch {
                         // Ignore cross-origin access errors if any.
                       }
