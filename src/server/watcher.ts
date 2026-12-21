@@ -1,36 +1,52 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 export interface WfWatcher {
   close: () => void;
 }
 
 /**
- * Watches `wfDir` recursively and invokes `onChange` (debounced) when files
- * change on disk, ignoring temporary atomic-write `.tmp` files.
+ * Watches `wfDir` and `wfDir/screens` explicitly (avoiding Linux `recursive: true`
+ * `inotify` gaps) and invokes `onChange` with all changed filenames in the
+ * debounce window, ignoring temporary `.tmp` atomic-write files.
  */
 export function watchWfDir(
   wfDir: string,
-  onChange: (filename: string | null) => void,
+  onChange: (files: string[]) => void,
   debounceMs = 100,
 ): WfWatcher {
   let timer: NodeJS.Timeout | null = null;
-  let lastFile: string | null = null;
+  const pendingFiles = new Set<string>();
+  const watchers: fs.FSWatcher[] = [];
 
-  const watcher = fs.watch(wfDir, { recursive: true }, (_eventType, filename) => {
-    const name = typeof filename === 'string' ? filename : null;
-    if (name && name.endsWith('.tmp')) {
-      return;
-    }
-
-    lastFile = name;
+  const scheduleFlush = (fileLabel: string) => {
+    pendingFiles.add(fileLabel);
     if (timer) {
       clearTimeout(timer);
     }
     timer = setTimeout(() => {
       timer = null;
-      onChange(lastFile);
+      const files = Array.from(pendingFiles);
+      pendingFiles.clear();
+      onChange(files);
     }, debounceMs);
-  });
+  };
+
+  const attach = (dir: string, prefix: string) => {
+    if (!fs.existsSync(dir)) return;
+    const w = fs.watch(dir, { recursive: false }, (_eventType, filename) => {
+      const name = typeof filename === 'string' ? filename : '';
+      if (name.endsWith('.tmp')) {
+        return;
+      }
+      const label = name ? (prefix ? `${prefix}/${name}` : name) : prefix || '*';
+      scheduleFlush(label);
+    });
+    watchers.push(w);
+  };
+
+  attach(wfDir, '');
+  attach(path.join(wfDir, 'screens'), 'screens');
 
   return {
     close: () => {
@@ -38,7 +54,9 @@ export function watchWfDir(
         clearTimeout(timer);
         timer = null;
       }
-      watcher.close();
+      for (const w of watchers) {
+        w.close();
+      }
     },
   };
 }

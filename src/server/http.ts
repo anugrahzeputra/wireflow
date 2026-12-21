@@ -146,8 +146,8 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     createLogger({ homeDir: options.homeDir, verbose: options.verbose });
   const sseClients = new Set<http.ServerResponse>();
 
-  const watcher = watchWfDir(paths.wfDir, (filename) => {
-    const event = `data: ${JSON.stringify({ type: 'reload', file: filename })}\n\n`;
+  const watcher = watchWfDir(paths.wfDir, (files) => {
+    const event = `data: ${JSON.stringify({ type: 'reload', files })}\n\n`;
     for (const client of sseClients) {
       try {
         client.write(event);
@@ -156,6 +156,17 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       }
     }
   });
+
+  const heartbeat = setInterval(() => {
+    for (const client of sseClients) {
+      try {
+        client.write(': ping\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 15_000);
+  heartbeat.unref();
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -266,6 +277,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       port,
       close: async () => {
         logger.info(`Server stopping on port ${port}`);
+        clearInterval(heartbeat);
         watcher.close();
         for (const client of sseClients) {
           client.end();
@@ -277,6 +289,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       },
     };
   } catch (err) {
+    clearInterval(heartbeat);
     watcher.close();
     throw err;
   }

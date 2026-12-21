@@ -64,6 +64,7 @@ function mergeScreens(state: BrainState): FlowScreen[] {
 export function App() {
   const [state, setState] = useState<BrainState | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('pan');
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -98,8 +99,28 @@ export function App() {
   useEffect(() => {
     void loadState();
     const es = new EventSource('/api/events');
-    es.onmessage = () => {
-      setReloadNonce((n) => n + 1);
+    es.onopen = () => {
+      setSseStatus('live');
+      void loadState();
+    };
+    es.onerror = () => {
+      setSseStatus('reconnecting');
+    };
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data as string) as { files?: string[] };
+        const files = data.files ?? [];
+        const needsIframeReload =
+          files.length === 0 ||
+          files.some(
+            (f) => f === '*' || f.endsWith('.html') || f === 'brand.json',
+          );
+        if (needsIframeReload) {
+          setReloadNonce((n) => n + 1);
+        }
+      } catch {
+        setReloadNonce((n) => n + 1);
+      }
       void loadState();
     };
     return () => {
@@ -506,6 +527,13 @@ export function App() {
           <span className="wf-badge">{screens.length} screens</span>
           <span className={`wf-badge ${openCount > 0 ? 'warn' : ''}`}>
             {openCount} open
+          </span>
+          <span
+            className={`wf-live-pill ${sseStatus === 'reconnecting' ? 'reconnecting' : ''}`}
+            title={`Live sync: ${sseStatus}`}
+          >
+            <span className="wf-live-dot" />
+            {sseStatus === 'live' ? 'Live' : sseStatus === 'connecting' ? 'Connecting' : 'Reconnecting'}
           </span>
         </div>
 

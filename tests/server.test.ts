@@ -128,7 +128,9 @@ describe('wireflow HTTP + SSE server', () => {
     fs.writeFileSync(path.join(paths.screensDir, '01-home.html'), '<h1>Updated</h1>', 'utf8');
 
     const second = await reader.read();
-    expect(decoder.decode(second.value)).toContain('"type":"reload"');
+    const payload = decoder.decode(second.value);
+    expect(payload).toContain('"type":"reload"');
+    expect(payload).toContain('01-home.html');
 
     controller.abort();
   });
