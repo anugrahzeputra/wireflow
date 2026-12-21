@@ -82,7 +82,7 @@ export function App() {
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const suppressContextMenuRef = useRef(false);
+  const suppressContextMenuUntilRef = useRef(0);
   const [isPanning, setIsPanning] = useState(false);
 
   const loadState = useCallback(async () => {
@@ -264,10 +264,7 @@ export function App() {
     setMarquee(null);
 
     if (drag.isRightDrag && drag.moved) {
-      suppressContextMenuRef.current = true;
-      setTimeout(() => {
-        suppressContextMenuRef.current = false;
-      }, 120);
+      suppressContextMenuUntilRef.current = Date.now() + 300;
     }
 
     if (drag.type === 'frame' && drag.moved) {
@@ -286,16 +283,32 @@ export function App() {
     }
   }, []);
 
+  const handleContextMenu = useCallback(
+    (e: { preventDefault: () => void; stopPropagation?: () => void }) => {
+      const activeRightDragMoved = Boolean(
+        dragRef.current?.isRightDrag && dragRef.current.moved,
+      );
+      if (activeRightDragMoved || Date.now() < suppressContextMenuUntilRef.current) {
+        e.preventDefault();
+        e.stopPropagation?.();
+        suppressContextMenuUntilRef.current = 0;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     window.addEventListener('pointermove', handlePointerMoveGlobal);
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('contextmenu', handleContextMenu, true);
     return () => {
       window.removeEventListener('pointermove', handlePointerMoveGlobal);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('contextmenu', handleContextMenu, true);
     };
-  }, [handlePointerMoveGlobal, finishDrag]);
+  }, [handlePointerMoveGlobal, finishDrag, handleContextMenu]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -338,13 +351,6 @@ export function App() {
       moved: false,
       isRightDrag: true,
     };
-  }, []);
-
-  const handleContextMenu = useCallback((e: { preventDefault: () => void }) => {
-    if (suppressContextMenuRef.current) {
-      e.preventDefault();
-      suppressContextMenuRef.current = false;
-    }
   }, []);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -544,7 +550,6 @@ export function App() {
               : ''
         }`}
         onPointerDown={handleCanvasPointerDown}
-        onContextMenu={handleContextMenu}
       >
         <div
           className="wf-stage"
@@ -640,7 +645,7 @@ export function App() {
                           });
                         });
                         doc.addEventListener('pointerup', finishDrag);
-                        doc.addEventListener('contextmenu', handleContextMenu);
+                        doc.addEventListener('contextmenu', handleContextMenu, true);
                       } catch {
                         // Ignore cross-origin access errors if any.
                       }
