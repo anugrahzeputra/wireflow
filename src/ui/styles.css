@@ -231,7 +231,15 @@ body,
   cursor: grab;
 }
 
-.wf-canvas.panning .wf-pan-overlay {
+.wf-drag-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  cursor: move;
+}
+
+.wf-canvas.panning .wf-pan-overlay,
+.wf-canvas.panning .wf-drag-shield {
   cursor: grabbing;
 }
 

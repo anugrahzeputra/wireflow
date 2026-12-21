@@ -85,6 +85,7 @@ export function App() {
   const dragRef = useRef<DragState | null>(null);
   const suppressContextMenuUntilRef = useRef(0);
   const [isPanning, setIsPanning] = useState(false);
+  const [isDraggingFrame, setIsDraggingFrame] = useState(false);
 
   const loadState = useCallback(async () => {
     try {
@@ -282,6 +283,7 @@ export function App() {
     if (!drag) return;
     dragRef.current = null;
     setIsPanning(false);
+    setIsDraggingFrame(false);
     setMarquee(null);
 
     if (drag.isRightDrag && drag.moved) {
@@ -450,6 +452,7 @@ export function App() {
       }
     }
 
+    setIsDraggingFrame(true);
     dragRef.current = {
       type: 'frame',
       startX: e.clientX,
@@ -687,6 +690,9 @@ export function App() {
                     />
                   )}
                   {effectiveMode === 'pan' && <div className="wf-pan-overlay" />}
+                  {(isDraggingFrame || isPanning || Boolean(marquee)) && (
+                    <div className="wf-drag-shield" />
+                  )}
 
                   {screenComments.map((c, idx) => (
                     <button
