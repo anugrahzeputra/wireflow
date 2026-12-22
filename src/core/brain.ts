@@ -62,6 +62,8 @@ This project uses \`wf/\` as its local wireframe & design-decision brain.
 2. Run \`wf status\` and \`wf comments --open\` instead of scanning all files.
 3. Edit \`wf/screens/*.html\` using CSS variables from \`wf/brand.json\` (\`--wf-color-primary\`, etc.).
 4. After addressing a comment, run \`wf resolve <id> --summary "<what changed>"\` so \`comments.json\` and \`CHANGELOG.md\` stay in sync.
+5. Always read \`wf/flows.json\` right before editing it so user-dragged \`(x, y)\` frame positions are not overwritten.
+6. Document UI state variants (\`loading\` / \`empty\` / \`error\`) in specs or lightweight CSS toggles rather than duplicating \`.html\` screens.
 `;
 }
 

@@ -413,7 +413,8 @@ export function App() {
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     setContextMenu(null);
-    if (e.button === 2) {
+    const isSecondaryClick = e.button === 2 || (e.button === 0 && e.ctrlKey);
+    if (isSecondaryClick) {
       if (isTypingTarget(e.target)) return;
       startRightDragPan(e.clientX, e.clientY);
       return;
@@ -699,26 +700,35 @@ export function App() {
                       try {
                         const iframe = e.currentTarget;
                         const doc = iframe.contentDocument;
+                        const win = iframe.contentWindow;
                         if (!doc) return;
+
+                        const mapIframePoint = (ev: { clientX: number; clientY: number }) => {
+                          const rect = iframe.getBoundingClientRect();
+                          const z = zoomRef.current;
+                          return {
+                            clientX: rect.left + ev.clientX * z,
+                            clientY: rect.top + ev.clientY * z,
+                          };
+                        };
+
                         doc.addEventListener('keydown', handleShortcutKeyDown);
                         doc.addEventListener('keyup', handleShortcutKeyUp);
                         doc.addEventListener('pointerdown', (ev) => {
-                          if (ev.button === 2) {
+                          const isSecondary = ev.button === 2 || (ev.button === 0 && ev.ctrlKey);
+                          if (isSecondary) {
                             if (isTypingTarget(ev.target)) return;
-                            const rect = iframe.getBoundingClientRect();
-                            startRightDragPan(rect.left + ev.clientX, rect.top + ev.clientY);
+                            const pt = mapIframePoint(ev);
+                            startRightDragPan(pt.clientX, pt.clientY);
                           }
                         });
                         doc.addEventListener('pointermove', (ev) => {
                           if (!dragRef.current?.isRightDrag) return;
-                          const rect = iframe.getBoundingClientRect();
-                          handlePointerMoveGlobal({
-                            clientX: rect.left + ev.clientX,
-                            clientY: rect.top + ev.clientY,
-                          });
+                          handlePointerMoveGlobal(mapIframePoint(ev));
                         });
                         doc.addEventListener('pointerup', finishDrag);
                         doc.addEventListener('contextmenu', handleCanvasContextMenu, true);
+                        win?.addEventListener('contextmenu', handleCanvasContextMenu, true);
                       } catch {
                         // Ignore cross-origin access errors if any.
                       }
